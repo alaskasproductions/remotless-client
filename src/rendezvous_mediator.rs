@@ -316,6 +316,8 @@ impl RendezvousMediator {
                 sleep(1.).await;
             }
         }
+        // Remotless: the iOS broadcast extension doesn't report to the dashboard (no heartbeat).
+        #[cfg(not(target_os = "ios"))]
         crate::hbbs_http::sync::start();
         #[cfg(target_os = "windows")]
         if crate::platform::is_installed() && crate::is_server() {
@@ -334,11 +336,18 @@ impl RendezvousMediator {
         let start_lan_listening = true;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let start_lan_listening = crate::platform::is_installed();
+        // Remotless: the iOS broadcast extension only answers the rendezvous server.
+        #[cfg(target_os = "ios")]
+        let start_lan_listening = false;
+        #[cfg(not(target_os = "ios"))]
         if start_lan_listening {
             std::thread::spawn(move || {
                 allow_err!(super::lan::start_listening());
             });
         }
+        #[cfg(target_os = "ios")]
+        let _ = start_lan_listening;
+        #[cfg(not(target_os = "ios"))]
         scrap::codec::test_av1();
         *LAST_NOT_DEPLOYED_REGISTER.lock().await = None;
         loop {
