@@ -611,6 +611,19 @@ class _GeneralState extends State<_General> {
           kOptionAllowAutoUpdate,
           isServer: true,
         ),
+      // Remotless: installed Windows PCs update themselves when nobody is in a session. On unless
+      // switched off ("N"); the service checks app.remotless.com once a day.
+      if (bind.isCustomClient() && isWindows && bind.mainIsInstalled())
+        _OptionCheckBox(
+          context,
+          'Install updates automatically',
+          kOptionAllowAutoUpdate,
+          isServer: true,
+          optGetter: () =>
+              bind.mainGetOptionSync(key: kOptionAllowAutoUpdate) != 'N',
+          optSetter: (key, value) async =>
+              await bind.mainSetOption(key: key, value: value ? 'Y' : 'N'),
+        ),
       if (isWindows && !outgoingOnly)
         _OptionCheckBox(
           context,

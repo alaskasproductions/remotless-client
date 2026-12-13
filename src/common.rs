@@ -1151,17 +1151,74 @@ pub(crate) fn display_version_from_release_id(release_id: &str) -> ResultType<St
     Ok(display_version.to_owned())
 }
 
-/// Remotless: asks the account server which app version is published for download
-/// (GET <api>/api/downloads) and, if it is newer, raises the same "new version" notice the UI
-/// already knows, pointing at <api>/download/v/<version> (redirects to the download page).
-/// Blocking: runs on its own thread (see check_software_update); http_request_sync has its own runtime.
-fn remotless_check_update() -> ResultType<()> {
-    let api = get_api_server(
+/// Remotless: the app file published for this platform on the account server
+/// (GET <api>/api/downloads). Every field is checked before it is used for a download.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct RemotlessRelease {
+    pub version: String,
+    /// Absolute https URL of the file, always <api>/download/<file>.
+    pub url: String,
+    pub file: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// The key of this platform's file in the server's download list.
+fn remotless_platform_key() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "mac"
+    } else if cfg!(target_os = "macos") {
+        "mac-intel"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else {
+        "linux"
+    }
+}
+
+fn remotless_file_extension() -> &'static str {
+    if cfg!(windows) {
+        ".exe"
+    } else if cfg!(target_os = "macos") {
+        ".dmg"
+    } else if cfg!(target_os = "android") {
+        ".apk"
+    } else {
+        ""
+    }
+}
+
+pub fn remotless_api_base() -> String {
+    get_api_server(
         Config::get_option("api-server"),
         Config::get_option("custom-rendezvous-server"),
-    );
+    )
+    .trim_end_matches('/')
+    .to_owned()
+}
+
+/// The page a "new version" notice points at; also the id the in-app updater checks.
+pub fn remotless_release_page_url(api: &str, version: &str) -> String {
+    format!("{}/download/v/{}", api.trim_end_matches('/'), version)
+}
+
+fn is_plain_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 100
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+}
+
+/// Ask the server which version is published for this platform. None when there is no file
+/// for this platform or the entry is not usable.
+pub fn remotless_latest_release() -> ResultType<Option<RemotlessRelease>> {
+    let api = remotless_api_base();
     if api.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let resp = http_request_sync(
         format!("{}/api/downloads", api),
@@ -1171,25 +1228,44 @@ fn remotless_check_update() -> ResultType<()> {
     )?;
     let outer: Value = serde_json::from_str(&resp)?;
     let body: Value = serde_json::from_str(outer["body"].as_str().unwrap_or("{}"))?;
-    let platform = if cfg!(windows) {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        "macos"
-    } else if cfg!(target_os = "android") {
-        "android"
-    } else {
-        "linux"
-    };
-    let latest = body["downloads"][platform]["version"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    if latest.is_empty() || !latest.chars().all(|c| c.is_ascii_digit() || c == '.') {
+    let entry = &body["downloads"][remotless_platform_key()];
+    let version = entry["version"].as_str().unwrap_or_default();
+    let file = entry["file"].as_str().unwrap_or_default();
+    let sha256 = entry["sha256"].as_str().unwrap_or_default().to_ascii_lowercase();
+    let size = entry["size"].as_u64().unwrap_or(0);
+    let valid = !version.is_empty()
+        && version.len() <= 20
+        && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && get_version_number(version) > 0
+        && is_plain_file_name(file)
+        && file.ends_with(remotless_file_extension())
+        && entry["url"].as_str() == Some(&format!("/download/{}", file))
+        && sha256.len() == 64
+        && sha256.chars().all(|c| c.is_ascii_hexdigit())
+        && size > 0
+        && size < 1024 * 1024 * 1024;
+    if !valid {
+        return Ok(None);
+    }
+    Ok(Some(RemotlessRelease {
+        version: version.to_owned(),
+        url: format!("{}/download/{}", api, file),
+        file: file.to_owned(),
+        size,
+        sha256,
+    }))
+}
+
+/// Remotless: if the server has a newer version, raise the "new version" notice the UI knows,
+/// pointing at <api>/download/v/<version>. Blocking: runs on its own thread (see
+/// check_software_update) or in the updater's thread; http_request_sync has its own runtime.
+pub(crate) fn remotless_check_update() -> ResultType<()> {
+    let Some(release) = remotless_latest_release()? else {
         clear_software_update_url();
         return Ok(());
-    }
-    if get_version_number(&latest) > get_version_number(crate::VERSION) {
-        let url = format!("{}/download/v/{}", api.trim_end_matches('/'), latest);
+    };
+    if get_version_number(&release.version) > get_version_number(crate::VERSION) {
+        let url = remotless_release_page_url(&remotless_api_base(), &release.version);
         #[cfg(feature = "flutter")]
         {
             let mut m = HashMap::new();

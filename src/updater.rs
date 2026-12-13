@@ -197,10 +197,15 @@ fn check_update(manually: bool) -> ResultType<()> {
     let update_msi = crate::platform::is_msi_installed()? && !crate::is_custom_client();
     #[cfg(not(target_os = "windows"))]
     let update_msi = false;
-    if !(manually || config::Config::get_bool_option(keys::OPTION_ALLOW_AUTO_UPDATE)) {
+    if !(manually || auto_update_allowed()) {
         return Ok(());
     }
-    do_check_software_update()?;
+    if crate::is_custom_client() {
+        // Remotless: our own download list (RustDesk's channel is disabled).
+        crate::common::remotless_check_update()?;
+    } else {
+        do_check_software_update()?;
+    }
 
     let update_url = crate::common::SOFTWARE_UPDATE_URL.lock().unwrap().clone();
     if update_url.is_empty() {
@@ -246,6 +251,16 @@ fn check_update(manually: bool) -> ResultType<()> {
         }
     }
     Ok(())
+}
+
+/// Remotless installs update automatically unless the user switched "Auto update" off
+/// (stored as "N"); RustDesk's default is off.
+pub(crate) fn auto_update_allowed() -> bool {
+    if crate::is_custom_client() {
+        config::Config::get_option(keys::OPTION_ALLOW_AUTO_UPDATE) != "N"
+    } else {
+        config::Config::get_bool_option(keys::OPTION_ALLOW_AUTO_UPDATE)
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -334,6 +349,19 @@ fn update_new_version(update_msi: bool, version: &str, file_path: &PathBuf, expe
                     ));
                     None
                 };
+                if crate::is_custom_client() {
+                    if let Err(e) = crate::platform::verify_remotless_publisher(&update_path) {
+                        log::error!("Refusing to install the update: {}", e);
+                        if let Some(dir) = custom_client_staging_dir {
+                            hbb_common::allow_err!(
+                                crate::platform::remove_custom_client_staging_dir(&dir)
+                            );
+                        }
+                        update_file.cleanup();
+                        remove_update_file(file_path);
+                        return;
+                    }
+                }
                 let update_launched = match crate::platform::launch_privileged_process(
                     session_id,
                     &format!("\"{}\" --update", update_path),

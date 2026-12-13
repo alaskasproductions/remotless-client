@@ -4105,17 +4105,25 @@ void earlyAssert() {
   assert('\1' == '1');
 }
 
+Timer? _updateCheckTimer;
+
 void checkUpdate() {
   if (!isWeb) {
-    if (!bind.isCustomClient()) {
-      platformFFI.registerEventHandler(
-          kCheckSoftwareUpdateFinish, kCheckSoftwareUpdateFinish,
-          (Map<String, dynamic> evt) async {
-        if (evt['url'] is String) {
-          stateGlobal.updateUrl.value = evt['url'];
-        }
-      });
-      Timer(const Duration(seconds: 1), () async {
+    // Remotless: the check asks our own server (app.remotless.com/api/downloads), so it runs for
+    // our builds too: at start and every 6 hours while the app stays open.
+    platformFFI.registerEventHandler(
+        kCheckSoftwareUpdateFinish, kCheckSoftwareUpdateFinish,
+        (Map<String, dynamic> evt) async {
+      if (evt['url'] is String) {
+        stateGlobal.updateUrl.value = evt['url'];
+      }
+    });
+    Timer(const Duration(seconds: 1), () async {
+      bind.mainGetSoftwareUpdateUrl();
+    });
+    if (bind.isCustomClient()) {
+      _updateCheckTimer?.cancel();
+      _updateCheckTimer = Timer.periodic(const Duration(hours: 6), (_) {
         bind.mainGetSoftwareUpdateUrl();
       });
     }

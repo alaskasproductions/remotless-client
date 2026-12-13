@@ -35,6 +35,8 @@ import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import android.util.DisplayMetrics
@@ -297,6 +299,34 @@ class MainActivity : FlutterActivity() {
             if (documentPicker.handle(call, result)) return@setMethodCallHandler
             // make sure result will be invoked, otherwise flutter will await forever
             when (call.method) {
+                // Remotless in-app update: Flutter downloaded the APK into cache/updates and
+                // checked its size and SHA-256. Android itself only installs it over this app
+                // when it is signed with the same key. Returns "ok", or "need_permission" after
+                // opening the "install unknown apps" setting for Remotless.
+                "install_apk" -> {
+                    val path = call.arguments as? String
+                    val updates = File(cacheDir, "updates").canonicalFile
+                    val apk = path?.let { File(it).canonicalFile }
+                    if (apk == null || apk.parentFile != updates || !apk.isFile || !apk.name.endsWith(".apk")) {
+                        result.error("bad_path", "update file not found", null)
+                        return@setMethodCallHandler
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                        startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                        result.success("need_permission")
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val uri = FileProvider.getUriForFile(this, "$packageName.update_provider", apk)
+                        startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                        result.success("ok")
+                    } catch (e: Exception) {
+                        result.error("install_failed", e.message, null)
+                    }
+                }
                 "init_service" -> {
                     Intent(activity, MainService::class.java).also {
                         bindService(it, serviceConnection, Context.BIND_AUTO_CREATE)

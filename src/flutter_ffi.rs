@@ -2851,6 +2851,23 @@ pub fn main_get_common(key: String) -> String {
         };
         #[cfg(not(target_os = "linux"))]
         return String::new();
+    } else if key == "remotless-update" {
+        // Remotless (Android/mobile in-app update): the verified file of the newer version, as
+        // JSON {version, url, file, size, sha256}; "" when up to date; "error:..." on failure.
+        #[cfg(not(target_os = "ios"))]
+        return match crate::common::remotless_latest_release() {
+            Ok(Some(r))
+                if hbb_common::get_version_number(&r.version)
+                    > hbb_common::get_version_number(crate::VERSION)
+                    && r.url.starts_with("https://") =>
+            {
+                serde_json::to_string(&r).unwrap_or_default()
+            }
+            Ok(_) => String::new(),
+            Err(e) => format!("error:{}", e),
+        };
+        #[cfg(target_os = "ios")]
+        return String::new();
     } else if key == "permanent-password-set" {
         return ui_interface::is_permanent_password_set().to_string();
     } else if key == "local-permanent-password-set" {

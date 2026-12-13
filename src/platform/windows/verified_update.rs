@@ -75,8 +75,40 @@ fn launch_verified_update(
     Ok(())
 }
 
+/// Remotless: the publisher every Remotless installer is signed by (Azure Artifact Signing).
+const REMOTLESS_SIGNER_SUBJECT: &str = "CN=TKOCY LTD, O=TKOCY LTD, L=Limassol, C=CY";
+
+/// Remotless: refuse an update that is not validly Authenticode-signed by TKOCY LTD, on top of
+/// the size and SHA-256 from the download list. This protects users even if the download server
+/// were compromised: an attacker would also need our signing certificate.
+pub fn verify_remotless_publisher(file: &str) -> ResultType<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_owned());
+    let powershell = format!("{system_root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    // The path goes in through the environment, so it is never parsed as PowerShell code.
+    let script = "$s = Get-AuthenticodeSignature -LiteralPath $env:REMOTLESS_UPDATE_FILE; \
+                  [Console]::Out.Write([string]$s.Status + '|' + [string]$s.SignerCertificate.Subject)";
+    let output = std::process::Command::new(powershell)
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .env("REMOTLESS_UPDATE_FILE", file)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()?;
+    let result = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let (status, subject) = result.split_once('|').unwrap_or((result.as_str(), ""));
+    if status != "Valid" || subject.trim() != REMOTLESS_SIGNER_SUBJECT {
+        bail!("the update is not signed by TKOCY LTD (signature: {status}, signer: {subject})");
+    }
+    log::info!("Update signature verified: {subject}");
+    Ok(())
+}
+
 fn launch_verified_exe(exe: &str, expected_sha256: &str) -> ResultType<()> {
     let update = ProtectedInstallFile::copy_verified(Path::new(exe), expected_sha256)?;
+    if crate::is_custom_client() {
+        let path = update.path().to_str().ok_or_else(|| anyhow!("invalid update path"))?;
+        verify_remotless_publisher(path)?;
+    }
     let source = path_for_cmd_environment(update.path())?;
     let commands = format!(
         "set \"RUSTDESK_VERIFIED_EXE_SOURCE={source}\"\r\n\
