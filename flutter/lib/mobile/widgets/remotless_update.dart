@@ -33,6 +33,18 @@ Future<void> startRemotlessUpdate(BuildContext context) async {
         mode: LaunchMode.externalApplication);
     return;
   }
+  bool fromPlay = false;
+  try {
+    fromPlay =
+        await gFFI.invokeMethodWithResult<bool>('installed_from_play') ?? false;
+  } catch (_) {}
+  if (fromPlay) {
+    // Google Play installs: Play delivers the update (signed with Google's key).
+    await launchUrl(
+        Uri.parse('https://play.google.com/store/apps/details?id=com.remotless.app'),
+        mode: LaunchMode.externalApplication);
+    return;
+  }
   final info = await bind.mainGetCommon(key: 'remotless-update');
   if (info.isEmpty) {
     showToast('Remotless is up to date');

@@ -303,6 +303,19 @@ class MainActivity : FlutterActivity() {
                 // checked its size and SHA-256. Android itself only installs it over this app
                 // when it is signed with the same key. Returns "ok", or "need_permission" after
                 // opening the "install unknown apps" setting for Remotless.
+                // Remotless: installed from Google Play? Then Play updates it (Play signs it with
+                // Google's key, so our APK could not replace it anyway).
+                "installed_from_play" -> {
+                    val installer = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            packageManager.getInstallSourceInfo(packageName).installingPackageName
+                        } else {
+                            @Suppress("DEPRECATION")
+                            packageManager.getInstallerPackageName(packageName)
+                        }
+                    } catch (e: Exception) { null }
+                    result.success(installer == "com.android.vending")
+                }
                 "install_apk" -> {
                     val path = call.arguments as? String
                     val updates = File(cacheDir, "updates").canonicalFile
