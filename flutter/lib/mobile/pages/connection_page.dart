@@ -86,7 +86,8 @@ class _ConnectionPageState extends State<ConnectionPage> {
       slivers: [
         SliverList(
             delegate: SliverChildListDelegate([
-          if (!bind.isCustomClient() && !isIOS)
+          // Remotless: our builds show the update bar too (the check asks app.remotless.com).
+          if (bind.isCustomClient() || !isIOS)
             Obx(() => _buildUpdateUI(stateGlobal.updateUrl.value)),
           _buildRemoteIDTextField(),
           if (!bind.isDisableAccount()) _buildRemotlessSignIn(),
