@@ -232,7 +232,10 @@ jobs:
           # The Play build leaves out the microphone (audio sharing / voice calls): Play requires a
           # demo video per foreground service type, and the website APK keeps the full feature set.
           M=android/app/src/main/AndroidManifest.xml
-          sed -i '/android.permission.RECORD_AUDIO/d; /android.permission.FOREGROUND_SERVICE_MICROPHONE/d' $M
+          # It also leaves out installing APKs (in-app updates of the website APK): Play updates the app
+          # itself, and Play only allows that permission for apps whose main job is installing apps.
+          sed -i '/android.permission.RECORD_AUDIO/d; /android.permission.FOREGROUND_SERVICE_MICROPHONE/d; /android.permission.REQUEST_INSTALL_PACKAGES/d' $M
+          ! grep -q REQUEST_INSTALL_PACKAGES $M || { echo "::error::install permission still in the Play manifest"; exit 1; }
           sed -i 's/foregroundServiceType="specialUse|mediaProjection|microphone"/foregroundServiceType="specialUse|mediaProjection"/' $M
           ! grep -qE 'RECORD_AUDIO|FOREGROUND_SERVICE_MICROPHONE|\|microphone' $M || { echo "::error::microphone still in the Play manifest"; exit 1; }
           flutter build appbundle --release --target-platform android-arm64,android-arm,android-x64
@@ -241,6 +244,7 @@ jobs:
           echo "manifests built for the bundle:"; echo "$MM"
           [ -n "$MM" ] || { echo "::error::no merged manifest found for the bundle"; exit 1; }
           ! grep -lE 'RECORD_AUDIO|FOREGROUND_SERVICE_MICROPHONE' $MM || { echo "::error::microphone permission in the Play bundle"; exit 1; }
+          ! grep -l 'REQUEST_INSTALL_PACKAGES' $MM || { echo "::error::install permission in the Play bundle"; exit 1; }
           popd
           mkdir -p out
           mv ./flutter/build/app/outputs/flutter-apk/app-release.apk "out/${BRAND}-${VERSION}-android.apk"
