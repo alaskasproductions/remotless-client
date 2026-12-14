@@ -87,8 +87,16 @@ jobs:
           [[ "$IDS" == *"$IDENTITY"* ]] || { echo "::error::$IDENTITY not in the keychain"; exit 1; }
 
       - name: Install build runtime
+        env:
+          # Homebrew no longer ships ready-built packages for Intel macOS (Tier 3, Dec 2026): any
+          # upgrade compiles from source (llvm took 4 hours and then failed). Install only what is
+          # missing and never upgrade what the runner image already has.
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
-          brew install llvm create-dmg
+          # No Homebrew llvm: bindgen uses the libclang that comes with Xcode.
+          brew install create-dmg
           if command -v pkg-config &>/dev/null; then
               echo "pkg-config is already installed"
           else
@@ -132,6 +140,10 @@ jobs:
       - name: Patch sources for Flutter 3.44 (arm64)
         if: ${{ matrix.job.arch == 'aarch64' }}
         shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
           brew install gnu-sed
           export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
