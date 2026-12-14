@@ -104,6 +104,9 @@ pub(super) fn verified_update_artifact_from_release_page_url(
     update_url: &str,
     query: &UpdateArtifactQuery<'_>,
 ) -> ResultType<VerifiedUpdateArtifact> {
+    if crate::is_custom_client() {
+        return remotless_verified_artifact(update_url, query);
+    }
     let release_id = release_id_from_update_url(update_url)?;
     let display_version = display_version_from_release_id(&release_id)?;
     let expected_artifact_url_prefix =
@@ -119,6 +122,65 @@ pub(super) fn verified_update_artifact_from_release_page_url(
         artifact: *query,
     };
     crate::update_metadata::verify_update_metadata(&metadata_bytes, &signature_bytes, requirements)
+}
+
+/// Remotless: the file comes from our own server's download list, read fresh over HTTPS from the
+/// account server; never from RustDesk's releases. The notice's page URL must name the same
+/// version, the format must match this install, and the version must be newer than this one.
+/// Windows additionally checks the installer's Authenticode signer before running it.
+fn remotless_verified_artifact(
+    update_url: &str,
+    query: &UpdateArtifactQuery<'_>,
+) -> ResultType<VerifiedUpdateArtifact> {
+    let api = crate::common::remotless_api_base();
+    if !api.starts_with("https://") {
+        bail!("Updates need an https account server, not {}", api);
+    }
+    let Some(release) = crate::common::remotless_latest_release()? else {
+        bail!("No Remotless download is published for this platform");
+    };
+    if update_url != crate::common::remotless_release_page_url(&api, &release.version) {
+        bail!("The published version changed; check for updates again");
+    }
+    if hbb_common::get_version_number(&release.version)
+        <= hbb_common::get_version_number(crate::VERSION)
+    {
+        bail!("Remotless {} is already up to date", crate::VERSION);
+    }
+    if !release.file.ends_with(&format!(".{}", query.format)) {
+        bail!("The published file {} is not a .{} update", release.file, query.format);
+    }
+    Ok(VerifiedUpdateArtifact {
+        version: release.version,
+        url: release.url,
+        #[cfg(target_os = "macos")]
+        file_name: release.file,
+        size: release.size,
+        sha256: release.sha256,
+    })
+}
+
+/// Remotless: <api>/download/<plain file name> on the account server.
+fn remotless_download_file_name(url: &str) -> Option<String> {
+    let api = crate::common::remotless_api_base();
+    if !api.starts_with("https://") {
+        return None;
+    }
+    let name = url.strip_prefix(&format!("{}/download/", api))?;
+    let parsed = url::Url::parse(url).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !is_plain_update_filename(name)
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+    {
+        return None;
+    }
+    Some(name.to_owned())
 }
 
 fn fetch_update_sidecar_bytes(url: &str) -> ResultType<Vec<u8>> {
@@ -155,6 +217,9 @@ fn read_limited_response_bytes<R: Read>(
 }
 
 pub fn get_update_download_file_from_url(url: &str) -> Option<PathBuf> {
+    if crate::is_custom_client() {
+        return remotless_download_file_name(url).map(|name| std::env::temp_dir().join(name));
+    }
     let parsed = url::Url::parse(url).ok()?;
     // Check the raw prefix before Url normalizes default ports.
     if !url.starts_with("https://github.com/")

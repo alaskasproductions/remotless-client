@@ -454,15 +454,25 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   Widget buildHelpCards(String updateUrl) {
-    // Remotless: our own update notice. The button opens the Remotless download page; running
-    // the new file installs it over the current version.
+    // Remotless: our own update notice. Installed on Windows or macOS: "Update now" downloads
+    // the file from app.remotless.com, checks its size, SHA-256 (and on Windows the TKOCY LTD
+    // signature) and installs it. Otherwise the button opens the download page.
     if (bind.isCustomClient() && updateUrl.isNotEmpty && !isCardClosed) {
+      final canInstall = (isWindows || isMacOS) && bind.mainIsInstalled();
       return buildInstallCard(
           "Status",
           "A new version of Remotless (${bind.mainGetNewVersion()}) is available.",
-          "Download update",
-          () async => await launchUrl(Uri.parse(updateUrl)),
-          closeButton: true);
+          canInstall ? "Update now" : "Download update",
+          () async {
+            if (canInstall) {
+              handleUpdate(updateUrl);
+            } else {
+              await launchUrl(Uri.parse(updateUrl));
+            }
+          },
+          closeButton: true,
+          help: "What's new",
+          link: "https://remotless.com/whats-new");
     }
     if (!bind.isCustomClient() &&
         updateUrl.isNotEmpty &&
