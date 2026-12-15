@@ -47,9 +47,7 @@ jobs:
           - { target: x86_64-apple-darwin, os: macos-15-intel, extra-build-args: "", arch: x86_64 }
           # Apple Silicon is cross-built on the Intel runner: GitHub's arm64 macOS pool kept cancelling
           # jobs for lack of capacity (Nov 2026). cross: true switches vcpkg, cargo and Xcode to arm64.
-          # Dec 2026: the Intel pool stopped taking jobs ("not acquired by Runner"), so Apple Silicon is
-          # built natively on the arm64 runner again. Switch back to macos-15-intel + cross: true if that pool fails.
-          - { target: aarch64-apple-darwin, os: macos-15, extra-build-args: "--screencapturekit", arch: aarch64, cross: false }
+          - { target: aarch64-apple-darwin, os: macos-15-intel, extra-build-args: "--screencapturekit", arch: aarch64, cross: true }
     steps:
       - name: Export GitHub Actions cache environment variables
         uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
